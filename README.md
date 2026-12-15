@@ -1,290 +1,545 @@
 local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
+local PathfindingService = game:GetService("PathfindingService")
 local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local CoreGui = game:GetService("CoreGui")
 
-local lp = Players.LocalPlayer
-while not lp do
-	task.wait(0.1)
-	lp = Players.LocalPlayer
-end
+local localPlayer = Players.LocalPlayer
 
-local pg = lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 10)
-if not pg then return end
-
-for _, name in ipairs({ "SimpleSpeedBotGui", "SmartFollowGui" }) do
-	local old = pg:FindFirstChild(name)
-	if old then old:Destroy() end
-end
-
+-- ================= CẤU HÌNH CHUNG =================
+local DEFAULT_SPEED = 16
+local MIN_SPEED = 1
+local MAX_SPEED = 200
 local currentSpeed = 32
-local speedOn = true
-local botOn = false
-local targetText = ""
-local STOP_DIST = 4.5
+local isSpeedEnabled = true
 
-local gui = Instance.new("ScreenGui")
-gui.Name = "SmartFollowGui"
-gui.ResetOnSpawn = false
-gui.Parent = pg
+local STOP_DISTANCE = 5
+local isBotRunning = false
+local targetNameInput = ""
 
-local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 236, 0, 182)
-frame.Position = UDim2.new(0.05, 0, 0.25, 0)
-frame.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
-frame.BorderSizePixel = 0
-frame.Parent = gui
+-- ================= CHỌN NƠI CHỨA GUI =================
+local function getGuiParent()
+	local okCore, core = pcall(function()
+		return gethui and gethui() or CoreGui
+	end)
+	if okCore and core then
+		local testGui = Instance.new("ScreenGui")
+		local canUse = pcall(function()
+			testGui.Parent = core
+		end)
+		testGui:Destroy()
+		if canUse then
+			return core
+		end
+	end
+	local pg = localPlayer:FindFirstChildOfClass("PlayerGui")
+	return pg or localPlayer:WaitForChild("PlayerGui", 10)
+end
+
+local guiParent = getGuiParent()
+if not guiParent then
+	warn("Khong tim thay noi dat GUI")
+	return
+end
+
+-- Xóa GUI cũ nếu chạy lại
+for _, name in ipairs({ "SpeedMenuSimple", "MobileBotFollowGui", "SpeedAndBotFollowHub" }) do
+	local old = guiParent:FindFirstChild(name)
+	if old then
+		old:Destroy()
+	end
+end
+
+-- ================= TẠO GIAO DIỆN =================
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "SpeedAndBotFollowHub"
+screenGui.ResetOnSpawn = false
+screenGui.DisplayOrder = 999999
+screenGui.IgnoreGuiInset = true
+screenGui.Parent = guiParent
+
+local mainFrame = Instance.new("Frame")
+mainFrame.Name = "MainFrame"
+mainFrame.Size = UDim2.new(0, 268, 0, 275)
+mainFrame.Position = UDim2.new(0.05, 0, 0.18, 0)
+mainFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+mainFrame.BorderSizePixel = 0
+mainFrame.Active = true
+mainFrame.Parent = screenGui
+
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 10)
+mainCorner.Parent = mainFrame
 
 local titleBar = Instance.new("Frame")
-titleBar.Size = UDim2.new(1, 0, 0, 26)
+titleBar.Size = UDim2.new(1, 0, 0, 38)
 titleBar.BackgroundColor3 = Color3.fromRGB(38, 38, 48)
 titleBar.BorderSizePixel = 0
-titleBar.Parent = frame
+titleBar.Active = true
+titleBar.Parent = mainFrame
 
-local titleLbl = Instance.new("TextLabel")
-titleLbl.Size = UDim2.new(1, -10, 1, 0)
-titleLbl.Position = UDim2.new(0, 10, 0, 0)
-titleLbl.BackgroundTransparency = 1
-titleLbl.TextXAlignment = Enum.TextXAlignment.Left
-titleLbl.TextColor3 = Color3.fromRGB(240, 240, 245)
-titleLbl.Font = Enum.Font.GothamBold
-titleLbl.TextSize = 12
-titleLbl.Text = "Speed + Bot Follow (Keo thanh nay)"
-titleLbl.Parent = titleBar
+local titleCorner = Instance.new("UICorner")
+titleCorner.CornerRadius = UDim.new(0, 10)
+titleCorner.Parent = titleBar
 
-local speedBox = Instance.new("TextBox")
-speedBox.Size = UDim2.new(0, 112, 0, 30)
-speedBox.Position = UDim2.new(0, 10, 0, 32)
-speedBox.BackgroundColor3 = Color3.fromRGB(45, 45, 58)
-speedBox.TextColor3 = Color3.fromRGB(255, 235, 130)
-speedBox.Font = Enum.Font.GothamBold
-speedBox.TextSize = 14
-speedBox.Text = tostring(currentSpeed)
-speedBox.Parent = frame
+local titleLabel = Instance.new("TextLabel")
+titleLabel.Size = UDim2.new(1, -48, 1, 0)
+titleLabel.Position = UDim2.new(0, 12, 0, 0)
+titleLabel.BackgroundTransparency = 1
+titleLabel.Text = "Speed + Bot Follow"
+titleLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+titleLabel.Font = Enum.Font.GothamBold
+titleLabel.TextSize = 15
+titleLabel.TextXAlignment = Enum.TextXAlignment.Left
+titleLabel.Parent = titleBar
 
-local speedBtn = Instance.new("TextButton")
-speedBtn.Size = UDim2.new(0, 94, 0, 30)
-speedBtn.Position = UDim2.new(0, 132, 0, 32)
-speedBtn.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
-speedBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-speedBtn.Font = Enum.Font.GothamBold
-speedBtn.TextSize = 12
-speedBtn.Text = "Speed: ON"
-speedBtn.Parent = frame
+local minBtn = Instance.new("TextButton")
+minBtn.Size = UDim2.new(0, 38, 0, 38)
+minBtn.Position = UDim2.new(1, -40, 0, 0)
+minBtn.BackgroundTransparency = 1
+minBtn.Text = "-"
+minBtn.TextColor3 = Color3.fromRGB(230, 230, 230)
+minBtn.Font = Enum.Font.GothamBold
+minBtn.TextSize = 22
+minBtn.Parent = titleBar
 
+local contentFrame = Instance.new("Frame")
+contentFrame.Size = UDim2.new(1, 0, 1, -38)
+contentFrame.Position = UDim2.new(0, 0, 0, 38)
+contentFrame.BackgroundTransparency = 1
+contentFrame.Parent = mainFrame
+
+-- ---- Phần 1: Speed Menu ----
+local speedSectionLabel = Instance.new("TextLabel")
+speedSectionLabel.Size = UDim2.new(1, -20, 0, 18)
+speedSectionLabel.Position = UDim2.new(0, 10, 0, 8)
+speedSectionLabel.BackgroundTransparency = 1
+speedSectionLabel.Text = "TỐC ĐỘ DI CHUYỂN"
+speedSectionLabel.TextColor3 = Color3.fromRGB(165, 175, 210)
+speedSectionLabel.Font = Enum.Font.GothamBold
+speedSectionLabel.TextSize = 11
+speedSectionLabel.TextXAlignment = Enum.TextXAlignment.Left
+speedSectionLabel.Parent = contentFrame
+
+local minusBtn = Instance.new("TextButton")
+minusBtn.Size = UDim2.new(0, 48, 0, 36)
+minusBtn.Position = UDim2.new(0, 10, 0, 28)
+minusBtn.BackgroundColor3 = Color3.fromRGB(55, 55, 70)
+minusBtn.TextColor3 = Color3.new(1, 1, 1)
+minusBtn.Text = "-5"
+minusBtn.Font = Enum.Font.GothamBold
+minusBtn.TextSize = 15
+minusBtn.Parent = contentFrame
+
+local box = Instance.new("TextBox")
+box.Size = UDim2.new(0, 104, 0, 36)
+box.Position = UDim2.new(0, 64, 0, 28)
+box.BackgroundColor3 = Color3.fromRGB(45, 45, 58)
+box.TextColor3 = Color3.fromRGB(255, 235, 130)
+box.Text = tostring(currentSpeed)
+box.Font = Enum.Font.GothamBold
+box.TextSize = 15
+box.ClearTextOnFocus = false
+box.Parent = contentFrame
+
+local plusBtn = Instance.new("TextButton")
+plusBtn.Size = UDim2.new(0, 48, 0, 36)
+plusBtn.Position = UDim2.new(0, 174, 0, 28)
+plusBtn.BackgroundColor3 = Color3.fromRGB(55, 55, 70)
+plusBtn.TextColor3 = Color3.new(1, 1, 1)
+plusBtn.Text = "+5"
+plusBtn.Font = Enum.Font.GothamBold
+plusBtn.TextSize = 15
+plusBtn.Parent = contentFrame
+
+local speedToggleBtn = Instance.new("TextButton")
+speedToggleBtn.Size = UDim2.new(0, 134, 0, 36)
+speedToggleBtn.Position = UDim2.new(0, 10, 0, 70)
+speedToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+speedToggleBtn.TextColor3 = Color3.new(1, 1, 1)
+speedToggleBtn.Text = "BAT (ON)"
+speedToggleBtn.Font = Enum.Font.GothamBold
+speedToggleBtn.TextSize = 13
+speedToggleBtn.Parent = contentFrame
+
+local resetBtn = Instance.new("TextButton")
+resetBtn.Size = UDim2.new(0, 76, 0, 36)
+resetBtn.Position = UDim2.new(0, 150, 0, 70)
+resetBtn.BackgroundColor3 = Color3.fromRGB(75, 75, 92)
+resetBtn.TextColor3 = Color3.new(1, 1, 1)
+resetBtn.Text = "Reset 16"
+resetBtn.Font = Enum.Font.GothamBold
+resetBtn.TextSize = 13
+resetBtn.Parent = contentFrame
+
+-- Đường phân cách
+local divider = Instance.new("Frame")
+divider.Size = UDim2.new(1, -20, 0, 1)
+divider.Position = UDim2.new(0, 10, 0, 114)
+divider.BackgroundColor3 = Color3.fromRGB(55, 55, 70)
+divider.BorderSizePixel = 0
+divider.Parent = contentFrame
+
+-- ---- Phần 2: Bot Follow ----
 local nameBox = Instance.new("TextBox")
-nameBox.Size = UDim2.new(0, 216, 0, 30)
-nameBox.Position = UDim2.new(0, 10, 0, 68)
-nameBox.BackgroundColor3 = Color3.fromRGB(45, 45, 58)
+nameBox.Size = UDim2.new(1, -20, 0, 36)
+nameBox.Position = UDim2.new(0, 10, 0, 122)
+nameBox.BackgroundColor3 = Color3.fromRGB(45, 45, 56)
 nameBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-nameBox.Font = Enum.Font.Gotham
-nameBox.TextSize = 12
-nameBox.PlaceholderText = "Ten player (trong = gan nhat)"
+nameBox.PlaceholderText = "Tên player (trống = gần nhất)"
+nameBox.PlaceholderColor3 = Color3.fromRGB(165, 165, 175)
 nameBox.Text = ""
-nameBox.Parent = frame
+nameBox.Font = Enum.Font.Gotham
+nameBox.TextSize = 13
+nameBox.ClearTextOnFocus = false
+nameBox.Parent = contentFrame
 
-local botBtn = Instance.new("TextButton")
-botBtn.Size = UDim2.new(0, 144, 0, 34)
-botBtn.Position = UDim2.new(0, 10, 0, 104)
-botBtn.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
-botBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-botBtn.Font = Enum.Font.GothamBold
-botBtn.TextSize = 13
-botBtn.Text = "Bot: OFF"
-botBtn.Parent = frame
+local boxCorner = Instance.new("UICorner")
+boxCorner.CornerRadius = UDim.new(0, 8)
+boxCorner.Parent = nameBox
 
-local jumpBtn = Instance.new("TextButton")
-jumpBtn.Size = UDim2.new(0, 64, 0, 34)
-jumpBtn.Position = UDim2.new(0, 162, 0, 104)
-jumpBtn.BackgroundColor3 = Color3.fromRGB(67, 56, 202)
-jumpBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-jumpBtn.Font = Enum.Font.GothamBold
-jumpBtn.TextSize = 12
-jumpBtn.Text = "Nhay"
-jumpBtn.Parent = frame
+local botToggleBtn = Instance.new("TextButton")
+botToggleBtn.Size = UDim2.new(1, -20, 0, 38)
+botToggleBtn.Position = UDim2.new(0, 10, 0, 164)
+botToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+botToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+botToggleBtn.Text = "BẮT ĐẦU (OFF)"
+botToggleBtn.Font = Enum.Font.GothamBold
+botToggleBtn.TextSize = 14
+botToggleBtn.Parent = contentFrame
 
-local statusLbl = Instance.new("TextLabel")
-statusLbl.Size = UDim2.new(0, 216, 0, 32)
-statusLbl.Position = UDim2.new(0, 10, 0, 144)
-statusLbl.BackgroundTransparency = 1
-statusLbl.TextColor3 = Color3.fromRGB(200, 200, 210)
-statusLbl.Font = Enum.Font.Gotham
-statusLbl.TextSize = 12
-statusLbl.TextWrapped = true
-statusLbl.TextXAlignment = Enum.TextXAlignment.Left
-statusLbl.Text = "San sang"
-statusLbl.Parent = frame
+local btnCorner = Instance.new("UICorner")
+btnCorner.CornerRadius = UDim.new(0, 8)
+btnCorner.Parent = botToggleBtn
 
-do
-	local dragging = false
-	local dragStart, startPos
-	titleBar.InputBegan:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = true
-			dragStart = input.Position
-			startPos = frame.Position
-		end
-	end)
-	UserInputService.InputChanged:Connect(function(input)
-		if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
-			local delta = input.Position - dragStart
-			frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-		end
-	end)
-	UserInputService.InputEnded:Connect(function(input)
-		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-			dragging = false
-		end
-	end)
-end
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -20, 0, 20)
+statusLabel.Position = UDim2.new(0, 10, 0, 206)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Trạng thái: Sẵn sàng"
+statusLabel.TextColor3 = Color3.fromRGB(190, 190, 200)
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 12
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.Parent = contentFrame
 
-local function triggerJump(hum)
-	if not hum then return end
-	hum.Jump = true
-	pcall(function()
-		hum:ChangeState(Enum.HumanoidStateType.Jumping)
-	end)
-end
+-- ================= KÉO THẢ =================
+local dragging = false
+local dragStart, startPos
 
-speedBtn.MouseButton1Click:Connect(function()
-	speedOn = not speedOn
-	speedBtn.Text = speedOn and "Speed: ON" or "Speed: OFF"
-	speedBtn.BackgroundColor3 = speedOn and Color3.fromRGB(46, 160, 67) or Color3.fromRGB(210, 55, 55)
+titleBar.InputBegan:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = true
+		dragStart = input.Position
+		startPos = mainFrame.Position
+	end
 end)
 
-speedBox.FocusLost:Connect(function()
-	local n = tonumber(speedBox.Text)
-	if n then
-		currentSpeed = math.clamp(math.floor(n), 1, 200)
+UserInputService.InputChanged:Connect(function(input)
+	if dragging and (input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseMovement) then
+		local delta = input.Position - dragStart
+		mainFrame.Position = UDim2.new(
+			startPos.X.Scale,
+			startPos.X.Offset + delta.X,
+			startPos.Y.Scale,
+			startPos.Y.Offset + delta.Y
+		)
 	end
-	speedBox.Text = tostring(currentSpeed)
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.Touch or input.UserInputType == Enum.UserInputType.MouseButton1 then
+		dragging = false
+	end
+end)
+
+-- ================= LOGIC SPEED =================
+local function applySpeed(spd)
+	pcall(function()
+		local char = localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		if hum and hum.WalkSpeed ~= spd then
+			hum.WalkSpeed = spd
+		end
+	end)
+end
+
+local function refreshSpeedUI()
+	box.Text = tostring(currentSpeed)
+	if isSpeedEnabled then
+		speedToggleBtn.Text = "BAT (ON)"
+		speedToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+		applySpeed(currentSpeed)
+	else
+		speedToggleBtn.Text = "TAT (OFF)"
+		speedToggleBtn.BackgroundColor3 = Color3.fromRGB(210, 55, 55)
+		applySpeed(DEFAULT_SPEED)
+	end
+end
+
+minusBtn.MouseButton1Click:Connect(function()
+	currentSpeed = math.clamp(currentSpeed - 5, MIN_SPEED, MAX_SPEED)
+	refreshSpeedUI()
+end)
+
+plusBtn.MouseButton1Click:Connect(function()
+	currentSpeed = math.clamp(currentSpeed + 5, MIN_SPEED, MAX_SPEED)
+	refreshSpeedUI()
+end)
+
+resetBtn.MouseButton1Click:Connect(function()
+	currentSpeed = DEFAULT_SPEED
+	refreshSpeedUI()
+end)
+
+speedToggleBtn.MouseButton1Click:Connect(function()
+	isSpeedEnabled = not isSpeedEnabled
+	refreshSpeedUI()
+end)
+
+box.FocusLost:Connect(function()
+	local n = tonumber(box.Text)
+	if n then
+		currentSpeed = math.clamp(math.floor(n), MIN_SPEED, MAX_SPEED)
+	end
+	refreshSpeedUI()
+end)
+
+-- ================= LOGIC BOT FOLLOW =================
+local minimized = false
+minBtn.MouseButton1Click:Connect(function()
+	minimized = not minimized
+	contentFrame.Visible = not minimized
+	mainFrame.Size = minimized and UDim2.new(0, 268, 0, 38) or UDim2.new(0, 268, 0, 275)
+	minBtn.Text = minimized and "+" or "-"
 end)
 
 nameBox:GetPropertyChangedSignal("Text"):Connect(function()
-	targetText = nameBox.Text
+	targetNameInput = nameBox.Text
 end)
 
-jumpBtn.MouseButton1Click:Connect(function()
-	local hum = lp.Character and lp.Character:FindFirstChildOfClass("Humanoid")
-	triggerJump(hum)
-end)
+local function ensureHumanoidCanMove(hum, root)
+	if not hum or not root then
+		return
+	end
+	if hum.Sit then
+		hum.Sit = false
+	end
+	if hum.PlatformStand then
+		hum.PlatformStand = false
+	end
+	if root.Anchored then
+		root.Anchored = false
+	end
+	if hum.WalkSpeed <= 0 then
+		hum.WalkSpeed = isSpeedEnabled and currentSpeed or DEFAULT_SPEED
+	end
+end
 
-botBtn.MouseButton1Click:Connect(function()
-	botOn = not botOn
-	botBtn.Text = botOn and "Bot: ON" or "Bot: OFF"
-	botBtn.BackgroundColor3 = botOn and Color3.fromRGB(218, 54, 51) or Color3.fromRGB(46, 160, 67)
-	statusLbl.Text = botOn and "Dang bam muc tieu..." or "Da dung"
-end)
+local function getTargetPlayer()
+	local myChar = localPlayer.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	if not myRoot then
+		return nil
+	end
 
-local function findTarget()
-	local char = lp.Character
-	local myRoot = char and char:FindFirstChild("HumanoidRootPart")
-	if not myRoot then return nil end
-
-	local q = string.lower(string.match(targetText, "^%s*(.-)%s*$") or "")
-	if q ~= "" then
-		for _, p in ipairs(Players:GetPlayers()) do
-			if p ~= lp then
-				local nMatch = string.find(string.lower(p.Name), q, 1, true)
-				local dMatch = string.find(string.lower(p.DisplayName), q, 1, true)
-				if nMatch or dMatch then
-					return p
+	local trimmed = string.match(targetNameInput, "^%s*(.-)%s*$") or ""
+	if trimmed ~= "" then
+		local search = string.lower(trimmed)
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr ~= localPlayer then
+				if string.find(string.lower(plr.Name), search, 1, true)
+					or string.find(string.lower(plr.DisplayName), search, 1, true) then
+					return plr
 				end
 			end
 		end
 		return nil
 	end
 
-	local best, bestD = nil, math.huge
-	for _, p in ipairs(Players:GetPlayers()) do
-		if p ~= lp then
-			local tc = p.Character
-			local r = tc and tc:FindFirstChild("HumanoidRootPart")
-			local h = tc and tc:FindFirstChildOfClass("Humanoid")
-			if r and h and h.Health > 0 then
-				local d = (r.Position - myRoot.Position).Magnitude
-				if d < bestD then
-					bestD, best = d, p
+	local nearest, minDist = nil, math.huge
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= localPlayer then
+			local root = plr.Character and plr.Character:FindFirstChild("HumanoidRootPart")
+			local hum = plr.Character and plr.Character:FindFirstChildOfClass("Humanoid")
+			if root and hum and hum.Health > 0 then
+				local dist = (root.Position - myRoot.Position).Magnitude
+				if dist < minDist then
+					minDist = dist
+					nearest = plr
 				end
 			end
 		end
 	end
-	return best
+	return nearest
 end
 
-local function hasObstacleAhead(char, root, targetPos)
-	local flatDir = Vector3.new(targetPos.X - root.Position.X, 0, targetPos.Z - root.Position.Z)
-	if flatDir.Magnitude < 1 then return false end
-	local dir = flatDir.Unit
+local currentWaypoints = {}
+local currentWaypointIndex = 2
+local lastComputedTargetPos = nil
+local lastComputeTime = 0
+local lastMoveRefreshTime = 0
 
-	local params = RaycastParams.new()
-	params.FilterType = Enum.RaycastFilterType.Exclude
-	params.FilterDescendantsInstances = { char }
+local COMPUTE_COOLDOWN = 0.35
+local TARGET_MOVE_THRESHOLD = 4
+local WAYPOINT_REACH_DIST = 4.5
+local MOVETO_REFRESH_INTERVAL = 1.5
 
-	local origin = root.Position + Vector3.new(0, -0.5, 0)
-	local hit = workspace:Raycast(origin, dir * 3.5, params)
-	if hit then
-		return true
-	end
-
-	local highHit = workspace:Raycast(root.Position + Vector3.new(0, 1.5, 0), dir * 3.0, params)
-	return highHit ~= nil
+local function resetPathState()
+	currentWaypoints = {}
+	currentWaypointIndex = 2
+	lastComputedTargetPos = nil
 end
 
-local lastStuckPos = nil
-local lastStuckTime = os.clock()
-local lastJumpTime = 0
+botToggleBtn.MouseButton1Click:Connect(function()
+	isBotRunning = not isBotRunning
+	resetPathState()
 
-RunService.Heartbeat:Connect(function()
-	local char = lp.Character
-	local hum = char and char:FindFirstChildOfClass("Humanoid")
-	local root = char and char:FindFirstChild("HumanoidRootPart")
-	if not hum or not root or hum.Health <= 0 then return end
+	if isBotRunning then
+		botToggleBtn.Text = "DỪNG LẠI (ON)"
+		botToggleBtn.BackgroundColor3 = Color3.fromRGB(218, 54, 51)
+		statusLabel.Text = "Trạng thái: Đang tìm mục tiêu..."
+	else
+		botToggleBtn.Text = "BẮT ĐẦU (OFF)"
+		botToggleBtn.BackgroundColor3 = Color3.fromRGB(46, 160, 67)
+		statusLabel.Text = "Trạng thái: Đã dừng"
 
-	if hum.Sit then hum.Sit = false end
-	if hum.PlatformStand then hum.PlatformStand = false end
-	if root.Anchored then root.Anchored = false end
+		local char = localPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		local root = char and char:FindFirstChild("HumanoidRootPart")
+		if hum and root then
+			hum:MoveTo(root.Position)
+		end
+	end
+end)
 
-	if speedOn then
-		hum.WalkSpeed = currentSpeed
+local function recomputePath(fromPos, toPos)
+	local path = PathfindingService:CreatePath({
+		AgentRadius = 2,
+		AgentHeight = 5,
+		AgentCanJump = true,
+		AgentCanClimb = true,
+		WaypointSpacing = 5,
+	})
+
+	local ok = pcall(function()
+		path:ComputeAsync(fromPos, toPos)
+	end)
+
+	if ok and path.Status == Enum.PathStatus.Success then
+		local wps = path:GetWaypoints()
+		if #wps >= 2 then
+			currentWaypoints = wps
+			currentWaypointIndex = 2
+			lastComputedTargetPos = toPos
+			lastComputeTime = os.clock()
+			return true
+		end
 	end
 
-	if not botOn then return end
+	currentWaypoints = {}
+	lastComputedTargetPos = toPos
+	lastComputeTime = os.clock()
+	return false
+end
 
-	local t = findTarget()
-	local tc = t and t.Character
-	local tr = tc and tc:FindFirstChild("HumanoidRootPart")
-	local th = tc and tc:FindFirstChildOfClass("Humanoid")
-	if not t or not tr or not th or th.Health <= 0 then
-		statusLbl.Text = "Khong thay muc tieu"
+local function updateBotMovement()
+	if not isBotRunning then
 		return
 	end
 
-	local targetPos = tr.Position
-	local dist = (targetPos - root.Position).Magnitude
-	statusLbl.Text = "Bam: " .. t.DisplayName .. " (" .. math.floor(dist) .. "m)"
+	local char = localPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not hum or not root or hum.Health <= 0 then
+		statusLabel.Text = "Trạng thái: Chờ nhân vật..."
+		return
+	end
 
-	if dist <= STOP_DIST then
+	ensureHumanoidCanMove(hum, root)
+
+	if isSpeedEnabled and hum.WalkSpeed ~= currentSpeed then
+		hum.WalkSpeed = currentSpeed
+	end
+
+	local targetPlr = getTargetPlayer()
+	local targetRoot = targetPlr and targetPlr.Character and targetPlr.Character:FindFirstChild("HumanoidRootPart")
+	local targetHum = targetPlr and targetPlr.Character and targetPlr.Character:FindFirstChildOfClass("Humanoid")
+
+	if not targetPlr or not targetRoot or not targetHum or targetHum.Health <= 0 then
+		statusLabel.Text = "Trạng thái: Không thấy mục tiêu"
+		return
+	end
+
+	local targetPos = targetRoot.Position
+	local distToTarget = (targetPos - root.Position).Magnitude
+	statusLabel.Text = "Mục tiêu: " .. targetPlr.DisplayName .. " (" .. math.floor(distToTarget) .. "m)"
+
+	if distToTarget <= STOP_DISTANCE then
 		hum:MoveTo(root.Position)
 		return
 	end
 
 	local now = os.clock()
-	if hasObstacleAhead(char, root, targetPos) and (now - lastJumpTime) >= 0.45 then
-		triggerJump(hum)
-		lastJumpTime = now
+	local needRecompute = false
+
+	if not lastComputedTargetPos then
+		needRecompute = true
+	elseif (targetPos - lastComputedTargetPos).Magnitude >= TARGET_MOVE_THRESHOLD and (now - lastComputeTime) >= COMPUTE_COOLDOWN then
+		needRecompute = true
+	elseif #currentWaypoints == 0 and (now - lastComputeTime) >= COMPUTE_COOLDOWN then
+		needRecompute = true
 	end
 
-	if not lastStuckPos then
-		lastStuckPos = root.Position
-		lastStuckTime = now
-	elseif (now - lastStuckTime) >= 0.65 then
-		if (root.Position - lastStuckPos).Magnitude < 1.5 and (now - lastJumpTime) >= 0.45 then
-			triggerJump(hum)
-			lastJumpTime = now
+	if needRecompute then
+		recomputePath(root.Position, targetPos)
+	end
+
+	if #currentWaypoints >= 2 and currentWaypointIndex <= #currentWaypoints then
+		local wp = currentWaypoints[currentWaypointIndex]
+		local wpPos = wp.Position
+		local flatDistWp = (Vector3.new(wpPos.X, root.Position.Y, wpPos.Z) - Vector3.new(root.Position.X, root.Position.Y, root.Position.Z)).Magnitude
+
+		if flatDistWp <= WAYPOINT_REACH_DIST then
+			currentWaypointIndex += 1
+			if currentWaypointIndex <= #currentWaypoints then
+				wp = currentWaypoints[currentWaypointIndex]
+				wpPos = wp.Position
+			else
+				wpPos = targetPos
+			end
 		end
-		lastStuckPos = root.Position
-		lastStuckTime = now
+
+		if wp.Action == Enum.PathWaypointAction.Jump then
+			hum.Jump = true
+		end
+
+		if (now - lastMoveRefreshTime) >= 0.08 or flatDistWp <= WAYPOINT_REACH_DIST then
+			hum:MoveTo(wpPos)
+			lastMoveRefreshTime = now
+		end
+	else
+		if (now - lastMoveRefreshTime) >= 0.12 or (now - lastMoveRefreshTime) >= MOVETO_REFRESH_INTERVAL then
+			hum:MoveTo(targetPos)
+			lastMoveRefreshTime = now
+		end
+	end
+end
+
+local heartbeatConn
+heartbeatConn = RunService.Heartbeat:Connect(function()
+	if not screenGui.Parent then
+		if heartbeatConn then
+			heartbeatConn:Disconnect()
+		end
+		return
 	end
 
-	hum:MoveTo(targetPos)
+	if isSpeedEnabled then
+		applySpeed(currentSpeed)
+	end
+
+	updateBotMovement()
 end)
+
+refreshSpeedUI()
